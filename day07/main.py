@@ -1,8 +1,5 @@
-import sys
-
-# locate nests once per extra point it needs, deeper than the default 1000
-sys.setrecursionlimit(10000)
-
+from fractions import Fraction
+import math
 
 # Split lines into fixed coords ("is at"), betweens ("is between X and Y") and froms ("is +dx,+dy from X")
 def read_input(filename):
@@ -28,75 +25,101 @@ def read_input(filename):
 
     return fixed, between, froms
 
-# Backtracking: try every definition of current and every item that references it, yielding each path to a known point, one by one.
-# Each step is (current, text, nxt, extra, compute): current = compute(coords of nxt, coords of extra)
-def walk_back(current, fixed, between, froms, seen, blocked=frozenset()):
-    if current in fixed:
-        yield []
-        return
-
-    options = []
+# Each rule as a linear equation over points: sum(coef * point) = const
+# "N is +dx,+dy from R" -> N - R = d        "M is between A and B" -> 2M - A - B = 0 (midpoint taken as exact)
+def equations(between, froms):
+    eqs = []
     for name, dx, dy, ref in froms:
-        if name == current:
-            options.append((current, f"{current} is {dx:+},{dy:+} from {ref}", ref, None,
-                            lambda n, e, dx=dx, dy=dy: (n[0] + dx, n[1] + dy)))
+        eqs.append((f"{name} is {dx:+},{dy:+} from {ref}", {name: 1, ref: -1}, (dx, dy)))
     for name, a, b in between:
-        if name == current:
-            for nxt, extra in ((a, b), (b, a)):
-                options.append((current, f"{current} is between {a} and {b}", nxt, extra,
-                                lambda n, e: ((n[0] + e[0]) // 2, (n[1] + e[1]) // 2)))
-    for name, dx, dy, ref in froms:
-        if ref == current:
-            options.append((current, f"{current} is {-dx:+},{-dy:+} from {name}", name, None,
-                            lambda n, e, dx=dx, dy=dy: (n[0] - dx, n[1] - dy)))
-    for name, a, b in between:
-        if current in (a, b):
-            other = b if current == a else a
-            options.append((current, f"{current} is {other} mirrored across {name}", name, other,
-                            lambda n, e: (2 * n[0] - e[0], 2 * n[1] - e[1])))
+        coefs = {name: 2}
+        coefs[a] = coefs.get(a, 0) - 1
+        coefs[b] = coefs.get(b, 0) - 1
+        eqs.append((f"{name} is between {a} and {b}", coefs, (0, 0)))
+    return eqs
 
-    for step in options:
-        nxt, extra = step[2], step[3]
-        if nxt in seen or extra in blocked:
-            continue
-        seen.add(nxt)
-        for path in walk_back(nxt, fixed, between, froms, seen, blocked):
-            yield [step] + path
-        # nxt is free again for the other paths
-        seen.discard(nxt)
+# All rules still holding unknowns form a system of equations. Rules sharing unknowns (directly or through
+# other rules) are grouped, and each group is solved by Gauss-Jordan elimination with exact fractions.
+# An unknown is solved when its reduced row depends on nothing else.
+def solve_systems(eqs, fixed):
+    # rows: {unknown: coef}, right side x, right side y (known points moved to the right)
+    rows = []
+    for text, coefs, const in eqs:
+        row = {}
+        rx, ry = Fraction(const[0]), Fraction(const[1])
+        for p, c in coefs.items():
+            if c == 0:
+                continue
+            if p in fixed:
+                rx -= c * fixed[p][0]
+                ry -= c * fixed[p][1]
+            else:
+                row[p] = Fraction(c)
+        if row:
+            rows.append((row, rx, ry))
 
-# Find a path from point to a known one, then rebuild it backwards; any extra point a step needs is located the same way.
-# blocked holds the points being located higher up, so a nested search never goes through them.
-# If an extra point can't be located, go back and try the next path
-def locate(point, fixed, between, froms, blocked):
-    if point in fixed:
-        return fixed[point]
-    if point in blocked:
-        return None
+    # group rows sharing unknowns (union-find)
+    parent = {}
 
-    blocked = blocked | {point}
-    for path in walk_back(point, fixed, between, froms, set(blocked), blocked):
-        for _, text, _, _, _ in path:
-            print(text)
-        end = path[-1][2]
-        print(f"{end} is at {fixed[end]}")
+    def find(p):
+        while parent.setdefault(p, p) != p:
+            parent[p] = parent[parent[p]]
+            p = parent[p]
+        return p
 
-        rebuilt = True
-        for current, _, nxt, extra, compute in reversed(path):
-            e = None
-            if extra is not None:
-                e = locate(extra, fixed, between, froms, blocked)
-                if e is None:
-                    print(f"{extra} can't be located, trying another path for {point}")
-                    rebuilt = False
-                    break
-            fixed[current] = compute(fixed[nxt], e)
+    for row, _, _ in rows:
+        first, *rest = row
+        for p in rest:
+            parent[find(p)] = find(first)
+        find(first)
 
-        if rebuilt:
-            return fixed[point]
+    groups = {}
+    for r in rows:
+        groups.setdefault(find(next(iter(r[0]))), []).append(r)
 
-    print(f"No known point found going back from {point}")
-    return None
+    solved = 0
+    for group in groups.values():
+        # pivot unknown -> [row, rx, ry], meaning pivot + sum(coef * unknown) = (rx, ry)
+        pivots = {}
+        for row, rx, ry in group:
+            row = dict(row)
+            # substitute the pivots found so far
+            for v in [v for v in row if v in pivots]:
+                c = row.pop(v)
+                prow, px, py = pivots[v]
+                for w, cw in prow.items():
+                    row[w] = row.get(w, 0) - c * cw
+                    if row[w] == 0:
+                        del row[w]
+                rx -= c * px
+                ry -= c * py
+            # the rule adds nothing new
+            if not row:
+                continue
+            # this row's first unknown becomes a new pivot
+            v = next(iter(row))
+            c = row.pop(v)
+            row = {w: cw / c for w, cw in row.items()}
+            rx /= c
+            ry /= c
+            # remove the new pivot from the previous pivot rows
+            for entry in pivots.values():
+                prow = entry[0]
+                if v in prow:
+                    k = prow.pop(v)
+                    for w, cw in row.items():
+                        prow[w] = prow.get(w, 0) - k * cw
+                        if prow[w] == 0:
+                            del prow[w]
+                    entry[1] -= k * rx
+                    entry[2] -= k * ry
+            pivots[v] = [row, rx, ry]
+
+        for v, (prow, px, py) in pivots.items():
+            if not prow:
+                fixed[v] = (math.floor(px), math.floor(py))
+                solved += 1
+    return solved
 
 def day_07(filename):
     fixed, between, froms = read_input(filename)
@@ -120,9 +143,44 @@ def day_07(filename):
         if len(fixed) == before:
             break
 
-    x = locate("X", fixed, between, froms, set())
+    # Part 2: passes over every line, completing any point (left or right side) that can be built from the known ones,
+    # until X is found. When a pass adds nothing, the rules are solved as systems of equations.
+    eqs = equations(between, froms)
 
-    return fixed["SHOVEL"], x if x is not None else 0
+    while "X" not in fixed:
+        before = len(fixed)
+
+        for name, dx, dy, ref in froms:
+            if name not in fixed and ref in fixed:
+                x, y = fixed[ref]
+                fixed[name] = (x + dx, y + dy)
+            elif ref not in fixed and name in fixed:
+                x, y = fixed[name]
+                fixed[ref] = (x - dx, y - dy)
+
+        for name, a, b in between:
+            if name not in fixed and a in fixed and b in fixed:
+                ax, ay = fixed[a]
+                bx, by = fixed[b]
+                fixed[name] = ((ax + bx) // 2, (ay + by) // 2)
+            elif name in fixed:
+                mx, my = fixed[name]
+                if a not in fixed and b in fixed:
+                    bx, by = fixed[b]
+                    fixed[a] = (2 * mx - bx, 2 * my - by)
+                elif b not in fixed and a in fixed:
+                    ax, ay = fixed[a]
+                    fixed[b] = (2 * mx - ax, 2 * my - ay)
+
+        # no single-unknown rule left: solve the rules as systems of equations
+        if len(fixed) == before and solve_systems(eqs, fixed):
+            continue
+
+        # nothing else can be built: no X
+        if len(fixed) == before:
+            break
+
+    return fixed["SHOVEL"], fixed.get("X", 0)
 
 
 def test_day_07():
