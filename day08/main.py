@@ -1,6 +1,4 @@
-import sys
-
-MAX_ITERATIONS = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+import math
 
 
 def read_input(filename):
@@ -13,27 +11,41 @@ def read_input(filename):
 
     return seed, offset, length
 
-def get_password(seed, offset, length, max_iterations):
-    i = 1
-    while len(seed) < offset + length and i <= max_iterations:
-        chunk = seed[i - 1:i - 1 + i]
-        reversed_chunk = chunk[::-1]
-        seed += reversed_chunk
-        print(seed)
-        i += 1
+def find_step(seed_length, position):
+    # Smallest step N whose appended chunk contains position:
+    # seed_length + N(N+1)/2 >= position
+    k = position - seed_length
+    n = (math.isqrt(8 * k + 1) - 1) // 2
+    while n * (n + 1) // 2 < k:
+        n += 1
+    while n > 1 and (n - 1) * n // 2 >= k:
+        n -= 1
+    return n
 
-    password = seed[offset - 1:offset - 1 + length]
 
+def trace_back(seed_length, position):
+    # Walk back until the position falls inside the fixed seed
+    while position > seed_length:
+        n = find_step(seed_length, position)
+        chunk_start = seed_length + (n - 1) * n // 2  # length before step n
+        j = position - chunk_start                    # 1..n inside the reversed chunk
+        position = 2 * n - j                          # source position (1-indexed)
+    return position
+
+
+def get_password_backwards(seed, offset, length):
+    password = ""
+    for position in range(offset, offset + length):
+        password += seed[trace_back(len(seed), position) - 1]
     return password
 
 
-def day_08(filename, max_iterations=MAX_ITERATIONS):
+def day_08(filename):
     seed, offset, length = read_input(filename)
 
-    p1 = get_password(seed, offset, length, max_iterations)
-    p2 = get_password(seed, offset + 100000000000000, length, max_iterations)
+    p1 = get_password_backwards(seed, offset, length)
+    p2 = get_password_backwards(seed, offset + 100000000000000, length)
 
-    exit()
     return p1, p2
 
 
