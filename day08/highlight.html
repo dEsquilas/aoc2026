@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Day 08 — dependencias</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: #121417;
+    color: #d6d9de;
+    font: 20px/3.2 ui-monospace, Menlo, monospace;
+  }
+  #out { word-break: break-all; }
+  #out span { cursor: pointer; position: relative; padding: 1px 0; border-radius: 2px; }
+  .gen::after {
+    content: "↑";
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    transform: translateX(-50%);
+    font-size: 24px;
+    font-weight: bold;
+    line-height: 1;
+    color: #7ee787;
+  }
+  .sol { background: #e5b33c; color: #121417 !important; }
+  .picked { background: #ff6b6b; color: #121417 !important; }
+  .dep { background: #4da3ff; color: #121417 !important; }
+  #deps { margin-top: 8px; color: #4da3ff; }
+  #deps .clicked { color: #ff6b6b; margin-right: 12px; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<div id="deps"></div>
+
+<script>
+  // Test values
+  const SEED = "abcde";
+  const OFFSET = 60;
+  const LENGTH = 8;
+
+  // Same loop as get_password in main.py; src[k] = index the char at k was copied from (-1 = seed)
+  let s = SEED;
+  const src = Array(SEED.length).fill(-1);
+  const genStarts = new Set(); // index where each new generation starts
+  const genOf = Array(SEED.length).fill(0); // generation each char was added in (0 = seed)
+  let i = 1;
+  while (s.length < OFFSET + LENGTH) {
+    const start = i - 1;
+    const chunk = s.slice(start, start + i);
+    genStarts.add(s.length);
+    for (let j = chunk.length - 1; j >= 0; j--) {
+      src.push(start + j);
+      genOf.push(i);
+    }
+    s += chunk.split("").reverse().join("");
+    i++;
+  }
+
+  const solStart = OFFSET - 1;
+  const solEnd = solStart + LENGTH;
+
+  const out = document.getElementById("out");
+  const spans = [...s].map((ch, k) => {
+    const span = document.createElement("span");
+    span.textContent = ch;
+    span.title = `posición ${k}`;
+    if (genStarts.has(k)) span.classList.add("gen");
+    if (genOf[k] > 0) span.style.color = `hsl(${(genOf[k] * 137.5) % 360}, 75%, 65%)`;
+    if (k >= solStart && k < solEnd) span.classList.add("sol");
+    span.addEventListener("click", () => pick(k));
+    out.appendChild(span);
+    return span;
+  });
+
+  function pick(k) {
+    spans.forEach((span) => span.classList.remove("picked", "dep"));
+    spans[k].classList.add("picked");
+    const deps = [];
+    for (let p = src[k]; p !== -1; p = src[p]) {
+      spans[p].classList.add("dep");
+      deps.push(p);
+    }
+    document.getElementById("deps").innerHTML =
+      `<span class="clicked">${k}</span>${deps.reverse().join(",")}`;
+  }
+</script>
+</body>
+</html>
